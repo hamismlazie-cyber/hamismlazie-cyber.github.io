@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in | Hamis Mlazie</title>
+<style>
+  :root { --bg:#f3f5f7; --panel:#fff; --ink:#14212b; --muted:#55646f; --line:#d6dde3; --navy:#16324a; --bad:#b3261e; --ok:#2e8b57; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:20px; background:var(--bg); color:var(--ink);
+    font:17px/1.6 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+  .box { width:100%; max-width:400px; background:var(--panel); border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .box h1 { margin:0; padding:14px 20px; font-size:1.05rem; background:var(--navy); color:#fff; }
+  .body { padding:20px; }
+  .tabs { display:flex; gap:8px; margin-bottom:16px; }
+  .tabs button { flex:1; padding:8px; font:inherit; cursor:pointer; border:1px solid var(--line); background:transparent; border-radius:4px; color:var(--ink); }
+  .tabs button[aria-pressed="true"] { background:var(--navy); border-color:var(--navy); color:#fff; }
+  label { display:block; font-size:.85rem; color:var(--muted); margin:12px 0 4px; }
+  input { width:100%; padding:9px 10px; font:inherit; border:1px solid var(--line); border-radius:4px; }
+  .go { width:100%; margin-top:18px; padding:10px; font:inherit; font-weight:600; cursor:pointer; border:2px solid var(--navy); background:var(--navy); color:#fff; border-radius:4px; }
+  .go:disabled { opacity:.6; cursor:wait; }
+  .msg { min-height:1.4em; margin:12px 0 0; font-size:.92rem; }
+  .msg.bad { color:var(--bad); } .msg.ok { color:var(--ok); }
+  :focus-visible { outline:3px solid #f2b705; outline-offset:2px; }
+  [hidden] { display:none !important; }
+  .who { margin:0 0 4px; } .meta { color:var(--muted); font-size:.92rem; margin:0 0 16px; }
+  .link { background:none; border:0; padding:0; font:inherit; color:var(--navy); text-decoration:underline; cursor:pointer; }
+  .home { display:block; text-align:center; margin-top:16px; font-size:.92rem; }
+</style>
+</head>
+<body>
+<div class="box">
+  <h1>Hamis Mlazie | Sign in</h1>
+  <div class="body">
+
+    <section id="auth">
+      <div class="tabs" role="group" aria-label="Choose action">
+        <button type="button" id="tabIn" aria-pressed="true">Sign in</button>
+        <button type="button" id="tabUp" aria-pressed="false">Create account</button>
+      </div>
+      <form id="form">
+        <div id="nameRow" hidden><label for="name">Full name</label><input id="name" autocomplete="name"></div>
+        <label for="email">Email</label><input id="email" type="email" required autocomplete="email">
+        <label for="pw">Password (at least 8 characters)</label><input id="pw" type="password" minlength="8" required autocomplete="current-password">
+        <button class="go" id="go" type="submit">Sign in</button>
+      </form>
+      <p><button class="link" id="forgot" type="button">Forgot password?</button></p>
+      <p class="msg" id="msg" aria-live="polite"></p>
+    </section>
+
+    <section id="in" hidden>
+      <p class="who"><strong id="uName"></strong></p>
+      <p class="meta"><span id="uEmail"></span><br>Logins: <span id="uCount">1</span></p>
+      <button class="go" id="out" type="button">Sign out</button>
+    </section>
+
+    <a class="home" href="../index.html">Back to portfolio</a>
+  </div>
+</div>
+
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+  import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut,
+           onAuthStateChanged, updateProfile, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+  import { getFirestore, doc, getDoc, setDoc, updateDoc, serverTimestamp, increment } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+  // PASTE YOUR FIREBASE CONFIG HERE (Firebase console > Project settings > Your apps > Web app).
+  // These values are safe to publish; your Firestore rules protect the data.
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "YOUR_PROJECT.firebaseapp.com",
+    projectId: "YOUR_PROJECT",
+    appId: "YOUR_APP_ID"
+  };
+
+  const $ = id => document.getElementById(id);
+  const msg = (t, c = "bad") => { $("msg").textContent = t; $("msg").className = "msg " + c; };
+  let mode = "in";
+
+  if (firebaseConfig.apiKey === "YOUR_API_KEY") {
+    msg("Setup needed: add your Firebase config in login/index.html (see SETUP.md).");
+    $("go").disabled = true;
+  }
+  const app = firebaseConfig.apiKey === "YOUR_API_KEY" ? null : initializeApp(firebaseConfig);
+  const auth = app && getAuth(app);
+  const db = app && getFirestore(app);
+
+  function setMode(m) {
+    mode = m;
+    $("tabIn").setAttribute("aria-pressed", m === "in");
+    $("tabUp").setAttribute("aria-pressed", m === "up");
+    $("nameRow").hidden = m === "in";
+    $("name").required = m === "up";
+    $("go").textContent = m === "in" ? "Sign in" : "Create account";
+    $("pw").autocomplete = m === "in" ? "current-password" : "new-password";
+    msg("");
+  }
+  $("tabIn").onclick = () => setMode("in");
+  $("tabUp").onclick = () => setMode("up");
+
+  const friendly = e => ({
+    "auth/invalid-credential": "Wrong email or password.",
+    "auth/email-already-in-use": "That email already has an account. Use Sign in.",
+    "auth/weak-password": "Password must be at least 8 characters.",
+    "auth/invalid-email": "Enter a valid email address.",
+    "auth/too-many-requests": "Too many attempts. Wait a few minutes and try again."
+  }[e.code] || "Something went wrong. Try again.");
+
+  $("form").addEventListener("submit", async e => {
+    e.preventDefault();
+    if (!auth) return;
+    $("go").disabled = true; msg("");
+    const email = $("email").value.trim(), pw = $("pw").value;
+    try {
+      if (mode === "up") {
+        const name = $("name").value.trim();
+        const cred = await createUserWithEmailAndPassword(auth, email, pw);
+        await updateProfile(cred.user, { displayName: name });
+        await setDoc(doc(db, "users", cred.user.uid), {
+          name, email, createdAt: serverTimestamp(), lastLogin: serverTimestamp(), loginCount: 1
+        });
+      } else {
+        const cred = await signInWithEmailAndPassword(auth, email, pw);
+        const ref = doc(db, "users", cred.user.uid);
+        const snap = await getDoc(ref);
+        if (snap.exists()) await updateDoc(ref, { lastLogin: serverTimestamp(), loginCount: increment(1) });
+        else await setDoc(ref, { name: cred.user.displayName || "", email, createdAt: serverTimestamp(), lastLogin: serverTimestamp(), loginCount: 1 });
+      }
+      $("form").reset();
+    } catch (err) { msg(friendly(err)); }
+    $("go").disabled = false;
+  });
+
+  $("forgot").onclick = async () => {
+    const email = $("email").value.trim();
+    if (!auth || !email) return msg("Type your email above first, then select Forgot password.");
+    try { await sendPasswordResetEmail(auth, email); msg("Reset link sent. Check your inbox.", "ok"); }
+    catch (err) { msg(friendly(err)); }
+  };
+
+  $("out").onclick = () => signOut(auth);
+
+  if (auth) onAuthStateChanged(auth, async user => {
+    $("auth").hidden = !!user; $("in").hidden = !user;
+    if (!user) return;
+    $("uName").textContent = user.displayName || "Signed in";
+    $("uEmail").textContent = user.email;
+    try { const s = await getDoc(doc(db, "users", user.uid)); if (s.exists()) $("uCount").textContent = s.data().loginCount; } catch (e) {}
+  });
+</script>
+</body>
+</html>
